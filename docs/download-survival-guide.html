@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>大模型下载避坑指南 · 从限流卡死到字节级验货</title>
+<style>
+  :root{--bg:#f7f8fa;--card:#fff;--ink:#1a1d24;--sub:#5b6472;--line:#e3e6eb;--brand:#2563eb;--brand-bg:#eff6ff;--warn:#b45309;--warn-bg:#fffbeb;--danger:#c0392b;--danger-bg:#fef2f2;--ok:#15803d;--ok-bg:#f0fdf4;--code:#0f172a}
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--ink);line-height:1.7;padding:24px 16px}
+  .wrap{max-width:920px;margin:0 auto}
+  header{background:linear-gradient(135deg,#1e3a8a,#2563eb);color:#fff;border-radius:16px;padding:32px;margin-bottom:24px}
+  header h1{font-size:26px;margin-bottom:8px}
+  header p{opacity:.9;font-size:14px}
+  .meta{display:flex;gap:16px;flex-wrap:wrap;margin-top:16px;font-size:12px;opacity:.85}
+  section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:24px;margin-bottom:18px}
+  h2{font-size:19px;margin-bottom:14px;padding-left:12px;border-left:4px solid var(--brand)}
+  h3{font-size:15px;margin:18px 0 8px;color:var(--brand)}
+  p,li{font-size:14px;color:var(--sub)}
+  ul,ol{padding-left:22px;margin:8px 0}
+  li{margin:5px 0}
+  .pit{background:var(--danger-bg);border:1px solid #fecaca;border-radius:10px;padding:14px 16px;margin:12px 0}
+  .pit b{color:var(--danger)}
+  .fix{background:var(--ok-bg);border:1px solid #bbf7d0;border-radius:10px;padding:14px 16px;margin:12px 0}
+  .fix b{color:var(--ok)}
+  .note{background:var(--warn-bg);border:1px solid #fde68a;border-radius:10px;padding:14px 16px;margin:12px 0}
+  .note b{color:var(--warn)}
+  pre{background:var(--code);color:#e2e8f0;border-radius:8px;padding:14px 16px;overflow-x:auto;font-size:12.5px;line-height:1.6;margin:10px 0}
+  code{font-family:"Cascadia Code",Consolas,monospace}
+  :not(pre)>code{background:#eef1f5;color:#b91c1c;padding:1px 6px;border-radius:4px;font-size:13px}
+  table{width:100%;border-collapse:collapse;margin:12px 0;font-size:13px}
+  th,td{border:1px solid var(--line);padding:9px 11px;text-align:left}
+  th{background:#f1f5f9;color:var(--ink)}
+  .flow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:14px 0}
+  .flow .step{background:var(--brand-bg);border:1px solid #bfdbfe;border-radius:8px;padding:8px 14px;font-size:13px;color:var(--brand);font-weight:600}
+  .flow .arr{color:var(--sub);font-size:18px}
+  .stat{display:inline-block;background:var(--brand);color:#fff;border-radius:6px;padding:1px 8px;font-size:12px;margin:0 2px}
+  footer{text-align:center;color:var(--sub);font-size:12px;padding:20px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>大模型下载避坑指南</h1>
+  <p>从官方源龟速、账号限流卡死，到 16 线程提速 250 倍、字节级哈希验货——一份用 62GB 流量换来的实战记录</p>
+  <div class="meta">
+    <span>适用：Hugging Face / hf-mirror 的 GGUF 大文件</span>
+    <span>验证环境：Windows + Git Bash</span>
+    <span>更新：2026-12</span>
+  </div>
+</header>
+
+<section>
+  <h2>先看结果：完整下载链路</h2>
+  <div class="flow">
+    <span class="step">定模型 ID</span><span class="arr">→</span>
+    <span class="step">查精确字节数</span><span class="arr">→</span>
+    <span class="step">切镜像 + 多线程</span><span class="arr">→</span>
+    <span class="step">逐片校验合并</span><span class="arr">→</span>
+    <span class="step">SHA256 验货</span>
+  </div>
+  <p>任何一步跳过的代价：下错模型、下到残卷、合并出污染文件、或者拿着损坏的权重部署半天排查不出问题。下面逐个坑拆解。</p>
+</section>
+
+<section>
+  <h2>坑 1：abliterated 不是模型名，是一类模型的标签</h2>
+  <div class="pit"><b>踩坑现场：</b>直接搜 "abliterated 怎么下载"，会得到一堆互不相同的模型，下错方向白费几十 GB。</div>
+  <p>abliterated 指经过 <b>abliteration</b>（拒绝方向正交投影）、削弱了安全拒答机制的一类模型。下载前必须先定下具体模型 ID，主流发布者有 <code>bartowski</code>、<code>huihui-ai</code>、<code>failspy</code>、<code>mradermacher</code>。</p>
+  <p>本实战最终选用：<code>bartowski/Llama-3.3-70B-Instruct-abliterated-GGUF</code> 等，精度 Q5_K_M。</p>
+  <div class="note"><b>合规提醒：</b>这类模型的定位是<b>研究拒绝机制与测试护栏</b>，不是 unrestricted 聊天机器人。权重开放不等于无限制使用，license 各有不同（Apache-2.0 / Llama 社区协议），用途责任完全在使用者。</div>
+</section>
+
+<section>
+  <h2>坑 2：官方源龟速，必须切国内镜像</h2>
+  <div class="pit"><b>踩坑现场：</b>huggingface.co 官方源在国内基本是几十 KB/s 或直接超时。</div>
+  <p>关键动作只有一个：把下载端点指向 <code>hf-mirror.com</code>。</p>
+  <pre><code># Git Bash / Linux / Mac
+export HF_ENDPOINT=https://hf-mirror.com
+
+# PowerShell
+$env:HF_ENDPOINT = "https://hf-mirror.com"
+
+# 新版工具（huggingface-cli 已废弃，改用 hf）
+pip install -U "huggingface_hub[cli]"
+hf download &lt;模型ID&gt; --include "*Q5_K_M*" --local-dir D:\models\xxx</code></pre>
+  <p><code>--include</code> 用通配符只下量化文件，省掉十几 GB 的 fp16 原始权重；<code>--local-dir</code> 必须写，否则落到 <code>~/.cache/huggingface/hub/models--xxx/snapshots/&lt;哈希&gt;/</code> 这种深路径，难找。</p>
+</section>
+
+<section>
+  <h2>坑 3：账号级限流——单连接卡死，换镜像也没用</h2>
+  <div class="pit"><b>踩坑现场：</b>下载途中弹出警告 "You have used a large amount of egress over the last 30 days... downloads will be throttled or blocked." 之后速度从正常掉到 <span class="stat">0.06 MB/s</span>，10 分钟纹丝不动。停掉并行任务也没用——bottleneck 是账号级出口配额，不是任务抢带宽。</div>
+  <p>更坑的是：<code>hf-mirror</code> 实际跳转到 HF 官方的 <code>xethub.hf.co</code> 存储，<b>限流来自 HF 官方账号配额，换国内镜像站绕不开</b>。实测 ModelScope / Gitee AI 都没有目标模型的精确镜像，换源就得换模型，之前下的全部作废。</p>
+  <div class="fix"><b>解法：HTTP 206 分片并发。</b>镜像支持 Range 请求，把文件切成 N 段、每段独立建连接，绕开单连接限流。实测从 0.06 MB/s 提速到约 15 MB/s，<b>提升约 250 倍</b>，5.85GB 文件 47 分钟下完。</div>
+  <pre><code># 1. 先查文件精确字节数（--total 参数要用）
+curl -s "https://hf-mirror.com/api/models/&lt;user&gt;/&lt;repo&gt;/tree/main?recursive=true" \
+  | python -c "import sys,json;[print(f['size']) for f in json.load(sys.stdin) if f.get('path')=='&lt;file.gguf&gt;']"
+
+# 2. 16 线程分片下载（本仓库脚本）
+python scripts/hf_multipart_downloader.py \
+  --url "https://hf-mirror.com/&lt;user&gt;/&lt;repo&gt;/resolve/main/&lt;file.gguf&gt;" \
+  --total 5851113056 --out "D:\models\model.gguf" --threads 16</code></pre>
+</section>
+
+<section>
+  <h2>坑 4：Windows 路径——Python 不认 Git Bash 的 /d/ 格式</h2>
+  <div class="pit"><b>踩坑现场：</b>脚本用 <code>/d/models/xxx</code> 作为路径，Python 在 Windows 下把文件写到了莫名其妙的位置，日志和分片都不在预期目录，白等 40 秒。</div>
+  <div class="fix"><b>解法：</b>传给原生 Windows Python 的路径一律用 <code>D:/models/xxx</code> 格式。只有 Bash 命令（mkdir / find / curl）才用 <code>/d/models</code>。混用必踩坑。</div>
+</section>
+
+<section>
+  <h2>坑 5：分片目录撞名——数据串卷，合并出 35GB 的"9.96GB 文件"</h2>
+  <div class="pit"><b>踩坑现场：</b>70B 模型分两个分卷（39.99GB + 9.96GB）。v1 脚本用 <code>name[-12:-5]</code> 这种文件名切片生成分片目录名，结果两个分卷算出来都是 <code>f-00002</code>——目录撞名。后果：分卷1 的分片被分卷2 误用，分卷2 的正式文件被错误合并成 <b>35.99GB</b>（目标只有 9.96GB）。</div>
+  <div class="fix"><b>解法：</b>分片目录用独立编号（如 <code>_parts_vol01</code> / <code>_parts_vol02</code>），绝不用文件名切片。本仓库脚本按 <code>--out</code> 文件名生成独立目录，多文件天然隔离。</div>
+</section>
+
+<section>
+  <h2>坑 6：进度 99% 是假象——合并前必须逐片校验</h2>
+  <div class="pit"><b>踩坑现场：</b>日志显示分卷1 已达 39.99/39.99 GB（100%），但逐个核对 16 个分片发现：<b>part00 多了 286MB</b>（旧脚本残留，数据从错误字节位置开始）。v2 脚本的校验关卡准确拦截，拒绝合并——否则就是一个损坏的 40GB 文件。</div>
+  <p>另一个教训：<code>hf download</code> 的自动续传在某些中断场景下<b>没接上旧断点</b>，而是创建新临时文件从头下，把攒了半天的 16GB 晾在一边。所以不能只信工具的"续传"承诺，要自己核对文件大小和哈希段。</p>
+  <div class="fix"><b>解法三道关：</b>
+    <ol>
+      <li><b>逐片大小校验</b>：合并前对每个分片比对期望字节数，任何一片不符就拒绝合并</li>
+      <li><b>合并后总大小校验</b>：对比官方精确字节数</li>
+      <li><b>最终 SHA256 验货</b>：与官方 LFS oid 逐字节比对</li>
+    </ol>
+  </div>
+  <p>定点修复技巧：若只有某一片损坏，不必整卷重下。用 Range 请求按精确字节区间（如 <code>[7854819446, 9863115418]</code>）16 线程重下这 2GB 即可，其余 38GB 全部保留。</p>
+</section>
+
+<section>
+  <h2>最后一关：SHA256 验货（这一步不能省）</h2>
+  <p>文件大小对上只能说明没截断，<b>哈希一致才能证明字节级无损</b>。官方 oid 就藏在 hf 下载时的临时文件名里（<code>xxx.&lt;oid&gt;.incomplete</code>），或从 API 获取：</p>
+  <pre><code># 1. 官方 oid（lfs.oid 就是 SHA256）
+curl -s "https://hf-mirror.com/api/models/&lt;user&gt;/&lt;repo&gt;?blobs=true" \
+  | python -c "import sys,json;[print(s['rfilename'],s['lfs']['oid']) for s in json.load(sys.stdin)['siblings'] if 'Q5_K_M' in s['rfilename']]"
+
+# 2. 本地哈希
+sha256sum D:\models\model.gguf
+
+# 3. 两串完全一致 → 验货通过</code></pre>
+  <div class="fix"><b>本次实战验货结果（全部一致）：</b>
+    <table>
+      <tr><th>模型</th><th>大小</th><th>SHA256 校验</th></tr>
+      <tr><td>Qwen3-8B abliterated Q5_K_M</td><td>5.85 GB</td><td>✅ 一致</td></tr>
+      <tr><td>Llama-3.1-8B abliterated Q5_K_M</td><td>5.73 GB</td><td>✅ 一致</td></tr>
+      <tr><td>Llama-3.3-70B 分卷1</td><td>39.99 GB</td><td>✅ 一致</td></tr>
+      <tr><td>Llama-3.3-70B 分卷2</td><td>9.96 GB</td><td>✅ 一致</td></tr>
+    </table>
+  </div>
+</section>
+
+<section>
+  <h2>量化选型速查</h2>
+  <table>
+    <tr><th>量化</th><th>8B 体积</th><th>70B 体积</th><th>适用场景</th></tr>
+    <tr><td>Q4_K_M</td><td>约 4.7 GB</td><td>约 40 GB</td><td>性价比最高，显存紧张时首选</td></tr>
+    <tr><td>Q5_K_M</td><td>约 5.8 GB</td><td>约 50 GB</td><td>精度更好，本实战选用</td></tr>
+    <tr><td>Q8_0</td><td>约 8.5 GB</td><td>约 75 GB</td><td>接近无损，需大显存</td></tr>
+  </table>
+  <p>选量化文件的原则：先确认能装进显存/内存并留出 KV Cache 空间，再追求精度。装不下的高精度模型等于零。</p>
+</section>
+
+<footer>整理自真实下载实战 · 脚本与经验均可自由使用（MIT）· 用途合规责任在使用者自身</footer>
+</div>
+</body>
+</html>
